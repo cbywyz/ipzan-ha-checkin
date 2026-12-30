@@ -1,0 +1,6 @@
+{
+  "token": "www.ipzan.com 浏览器 localStorage[TOKEN] 的值（不是 cookie）；可留空，由 phone/password 自动登录获取",
+  "phone": "注册手机号（用于 token 7 天过期后自动重新登录）",
+  "password": "账号密码（可选；填了才能自动续 token）",
+  "timeout": 15
+}

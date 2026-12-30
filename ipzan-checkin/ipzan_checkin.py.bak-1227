@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""品赞(ipzan.com)「免费领取 3 金币」每周签到 —— Home Assistant 部署版。
+
+接口来自 www.ipzan.com 前端代码（app.js / chunk-7b07e7d0，2026-12-21 核对）：
+  GET  https://service.ipzan.com/home/userWallet-find     钱包/余额
+  GET  https://service.ipzan.com/home/userWallet-receive  领取（每周一次，+3 金币）
+  GET  https://service.ipzan.com/home/users-find          账号信息（只读）
+  POST https://service.ipzan.com/users-login              账号密码登录换新 token
+鉴权：请求头 `Authorization: Bearer <TOKEN>`。
+      TOKEN 取自浏览器 localStorage["TOKEN"]（www.ipzan.com 页面 F12 可见），
+      **不是** cookie（cookie 里的 _qdda/_qddab/_qddaz 只是统计）。
+      TOKEN 是 JWT，实测有效期 7 天；失效（code 10001 / 未登录）时若 config.json
+      里同时有 phone + password，本脚本会用前端同款混淆（base64(手机号+盐+密码)
+      与 400 位随机 hex 分 7 段交错）调 users-login 自动换新 token 并回写 config.json。
+      前端登录弹窗里的「图形验证码」是纯前端随机 4 位数字（本地的算术式），
+      users-login 接口本身不校验，无需处理。
+返回：{"code": 0, "data": ..., "status": 200, "message": "..."}；
+      code 0 = 成功；code 10001 = 未登录（token 失效）。
+      实际签到限频规则由服务端判定：一周内重复调用只会被拒绝，不会扣次数
+      （实测原文：{"code":-1,"message":"您已领取过了 请一周后再次领取"}）。
+      本脚本每天都可以安全地跑：先读钱包 → 领取 → 再读钱包核对。
+
+用法：
+  python3 ipzan_checkin.py --config /config/ipzan-checkin/config.json
+  python3 ipzan_checkin.py --check      # 只读：钱包+账号，不领取
+  python3 ipzan_checkin.py --quiet      # 只输出一行摘要（给 HA 自动化用）
+  python3 ipzan_checkin.py --debug      # 额外记录脱敏响应
+
+只依赖 Python 标准库，只访问 service.ipzan.com；不向任何第三方外发数据。
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import random
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+BASE_URL = "https://service.ipzan.com"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+CST = timezone(timedelta(hours=8))
+
+# 前端登录混淆常量（chunk-7b07e7d0.js：phone + "QWERIPZAN1290QWER" + password，标准 base64）
+LOGIN_SALT = "QWERIPZAN1290QWER"
+LOGIN_SOURCE = "ipzan-home-one"
+
+HDR_EXTRA = {
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    "Origin": "https://www.ipzan.com",
+    "Referer": "https://www.ipzan.com/",
+    "User-Agent": UA,
+}
+
+
+def now_cn() -> datetime:
+    return datetime.now(CST)
+
+
+def _mask(s: str) -> str:
+    s = str(s or "")
+    if len(s) <= 10:
+        return "***"
+    return s[:4] + "***" + s[-4:]
+
+
+def _dec(v):
+    try:
+        return Decimal(str(v))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def _fmt(v):
+    """原样保留服务端小数位；无法解析就原样返回。"""
+    if v is None:
+        return None
+    try:
+        return format(Decimal(str(v)).normalize(), "f")
+    except (InvalidOperation, ValueError, TypeError):
+        return str(v)
+
+
+def _parse_json(status, body: str):
+    try:
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            return status, None, f"响应不是 JSON 对象: {body[:200]}"
+        return status, data, ""
+    except Exception:
+        return status, None, f"响应无法解析(HTTP {status}): {body[:200]}"
+
+
+def api_get(path: str, token: str, timeout: int = 15):
+    """GET service.ipzan.com 接口，返回 (http_status|None, parsed_dict|None, err_text)。"""
+    url = BASE_URL + path
+    headers = dict(HDR_EXTRA)
+    headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = resp.status
+            body = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        status = e.code
+        body = e.read().decode("utf-8", "replace") if e.fp else ""
+    except Exception as e:  # 网络异常/超时
+        return None, None, f"{type(e).__name__}: {e}"
+    return _parse_json(status, body)
+
+
+def api_post_json(path: str, payload: dict, timeout: int = 15):
+    """POST JSON 到 service.ipzan.com，返回 (http_status|None, parsed_dict|None, err_text)。"""
+    url = BASE_URL + path
+    headers = dict(HDR_EXTRA)
+    headers["Content-Type"] = "application/json;charset=UTF-8"
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = resp.status
+            body = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        status = e.code
+        body = e.read().decode("utf-8", "replace") if e.fp else ""
+    except Exception as e:
+        return None, None, f"{type(e).__name__}: {e}"
+    return _parse_json(status, body)
+
+
+def _obfuscate_account(phone: str, password: str) -> str:
+    """复刻前端登录混淆：base64(手机号+盐+密码) 与 400 位随机 hex 分 7 段交错。"""
+    enc = base64.b64encode((phone + LOGIN_SALT + password).encode("utf-8")).decode("ascii")
+    rng = random.SystemRandom()
+    t = "".join(rng.choice("0123456789abcdef") for _ in range(400))
+    return (t[:100] + enc[:8] + t[100:200] + enc[8:20] + t[200:300]
+            + enc[20:] + t[300:400])
+
+
+def jwt_exp(token: str):
+    """只读解出 JWT payload 里的 exp（不验签）；解析失败返回 None。"""
+    try:
+        seg = token.split(".")[1]
+        seg += "=" * (-len(seg) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(seg).decode("utf-8"))
+        exp = payload.get("exp")
+        if isinstance(exp, (int, float)):
+            return datetime.fromtimestamp(exp, CST).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        pass
+    return None
+
+
+def login_password(phone: str, password: str, timeout: int = 15):
+    """账号密码登录换新 token，返回 (token|None, msg)。不打印/记录密码与 token。"""
+    account = _obfuscate_account(phone, password)
+    _, d, err = api_post_json("/users-login", {"account": account, "source": LOGIN_SOURCE}, timeout)
+    if d is None:
+        return None, f"自动登录请求失败：{err}"
+    if d.get("code") != 0:
+        return None, f"自动登录被拒：{d.get('message') or ('code=%s' % d.get('code'))}"
+    tok = (d.get("data") or {}).get("token")
+    if not tok:
+        return None, "自动登录响应里没有 token"
+    return str(tok), ""
+
+
+def _is_auth_error(d) -> bool:
+    if not isinstance(d, dict):
+        return False
+    code = d.get("code")
+    msg = str(d.get("message") or "")
+    return code == 10001 or "未登录" in msg or "登录已过期" in msg or "重新登陆" in msg or "重新登录" in msg
+
+
+def write_json_atomic(path: Path, obj) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def append_log(log_path: Path, line: str) -> None:
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as f:
+            f.write(line.rstrip("\n") + "\n")
+    except Exception:
+        pass
+
+
+def load_config(cfg_path: Path) -> dict:
+    if not cfg_path.exists():
+        return {}
+    try:
+        return json.loads(cfg_path.read_text(encoding="utf-8"))
+    except Exception as e:
+        return {"_error": f"config.json 解析失败: {e}"}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="品赞每周金币签到（HA 版）")
+    ap.add_argument("--config", default=str(BASE_DIR / "config.json"))
+    ap.add_argument("--data-dir", default=str(BASE_DIR / "data"))
+    ap.add_argument("--log-dir", default=str(BASE_DIR / "logs"))
+    ap.add_argument("--check", action="store_true", help="只读查询，不领取")
+    ap.add_argument("--quiet", action="store_true", help="stdout 只输出一行摘要")
+    ap.add_argument("--debug", action="store_true", help="记录脱敏后的原始响应")
+    args = ap.parse_args()
+
+    cfg_path = Path(args.config)
+    data_dir = Path(args.data_dir)
+    log_dir = Path(args.log_dir)
+    last_run_path = data_dir / "last_run.json"
+    log_path = log_dir / "ipzan.log"
+
+    cfg = load_config(cfg_path)
+    token = (cfg.get("token") or "").strip()
+    phone = str(cfg.get("phone") or "").strip()
+    password = str(cfg.get("password") or "")
+    timeout = int(cfg.get("timeout") or 15)
+
+    if cfg.get("_error"):
+        print(f"⚠️ 品赞签到失败：{cfg['_error']}")
+        return 0
+    if not token and not (phone and password):
+        # 未配置时静默：自动化里有 '未配置' 条件会跳过通知
+        print("未配置：请把 TOKEN 写入 /config/ipzan-checkin/config.json")
+        return 0
+
+    stamp = now_cn().strftime("%Y-%m-%d %H:%M:%S")
+    today = now_cn().strftime("%Y-%m-%d")
+    can_relogin = bool(phone and password)
+    relogin_err = ""
+
+    def relogin() -> bool:
+        """用 phone+password 换新 token 并回写 config.json。成功 True。"""
+        nonlocal token, relogin_err, cfg
+        if not can_relogin:
+            relogin_err = "config.json 未配置 phone/password，无法自动续期"
+            return False
+        new_tok, lerr = login_password(phone, password, timeout)
+        if not new_tok:
+            relogin_err = lerr
+            append_log(log_path, f"[{now_cn().strftime('%Y-%m-%d %H:%M:%S')}] RELOGIN FAIL {lerr}")
+            return False
+        token = new_tok
+        cfg = dict(cfg)
+        cfg.pop("_error", None)
+        cfg["token"] = token
+        write_json_atomic(cfg_path, cfg)
+        try:
+            os.chmod(cfg_path, 0o600)
+        except Exception:
+            pass
+        relogin_err = ""
+        append_log(log_path, f"[{now_cn().strftime('%Y-%m-%d %H:%M:%S')}] RELOGIN ok token_exp={jwt_exp(token)}")
+        return True
+
+    # 没有 token 但有账号密码：直接登录
+    if not token and can_relogin:
+        if not relogin():
+            msg = f"自动登录失败：{relogin_err}"
+            write_json_atomic(last_run_path, {
+                "state": f"❌ {msg}", "stamp": stamp, "date": today,
+                "ok": False, "status": "token_expired", "message": msg, "code": None,
+                "balance": None, "prev_balance": None, "gained": None,
+            })
+            print(f"⚠️ 品赞签到失败：{msg}")
+            return 0
+
+    # ── 1) 先读钱包（只读）──────────────────────────────────────────────
+    st, wallet, err = api_get("/home/userWallet-find", token, timeout)
+    if isinstance(wallet, dict) and _is_auth_error(wallet) and can_relogin:
+        # token 过期：自动续期后重试一次
+        if relogin():
+            st, wallet, err = api_get("/home/userWallet-find", token, timeout)
+
+    if wallet is None:
+        msg = f"钱包查询失败：{err}"
+        write_json_atomic(last_run_path, {
+            "state": f"❌ {msg}", "stamp": stamp, "date": today,
+            "ok": False, "status": "network", "message": err,
+            "balance": None, "prev_balance": None, "gained": None,
+        })
+        append_log(log_path, f"[{stamp}] ERROR wallet: {err}")
+        print(f"⚠️ 品赞签到失败：{msg}")
+        return 0
+
+    code = wallet.get("code")
+    wmsg = str(wallet.get("message") or "")
+    if code != 0:
+        status = "token_expired" if _is_auth_error(wallet) else "error"
+        if status == "token_expired":
+            text = ("登录凭证已失效（未登录），自动续期失败：" + relogin_err) if relogin_err else \
+                   "登录凭证已失效（未登录），请更新 config.json 里的 token 或补上 phone/password"
+        else:
+            text = wmsg or f"code={code}"
+        write_json_atomic(last_run_path, {
+            "state": f"❌ {text}"[:255], "stamp": stamp, "date": today,
+            "ok": False, "status": status, "message": wmsg, "code": code,
+            "balance": None, "prev_balance": None, "gained": None,
+        })
+        append_log(log_path, f"[{stamp}] ERROR wallet code={code} msg={wmsg}")
+        print(f"⚠️ 品赞签到失败：{text}")
+        return 0
+
+    wd = wallet.get("data") or {}
+    before_balance = wd.get("balance")
+
+    if args.check:
+        # 只读体检：钱包 + 账号，不签到
+        us, ud, uerr = api_get("/home/users-find", token, timeout)
+        out = {
+            "ok": True,
+            "checked_at": stamp,
+            "wallet": wd,
+            "user": (ud or {}).get("data") if isinstance(ud, dict) else None,
+            "user_err": uerr or None,
+            "token_exp": jwt_exp(token),
+        }
+        print(json.dumps(out, ensure_ascii=False))
+        append_log(log_path, f"[{stamp}] CHECK ok balance={before_balance} token_exp={jwt_exp(token)}")
+        return 0
+
+    # ── 2) 领取（写请求；服务端按周限频，重复调用只会被拒绝）──────────────
+    def classify_receive(recv, rerr):
+        """→ (status, ok, rec_msg, rec_code)"""
+        if recv is None:
+            return "error", False, f"领取请求失败：{rerr}", None
+        rc = recv.get("code")
+        rm = str(recv.get("message") or "")
+        rdata = recv.get("data")
+        detail = rm or (str(rdata) if rdata is not None else "")
+        if rc == 0:
+            return "success", True, (str(rdata) if isinstance(rdata, str) and rdata else (rm or "领取成功")), rc
+        blob = f"{rm} {rdata}"
+        if any(k in blob for k in ("已领取", "已领", "已签到", "已经领取", "重复", "本周已", "下周")):
+            return "already", False, rm, rc
+        if rc == 10001 or "未登录" in blob or "登录已过期" in blob or "重新登陆" in blob or "重新登录" in blob:
+            return "token_expired", False, "登录凭证已失效（未登录）", rc
+        return "error", False, (rm or detail or f"code={rc}"), rc
+
+    _rst, recv, rerr = api_get("/home/userWallet-receive", token, timeout)
+    # 领取时若遇到 token 失效：自动续期后重试一次领取
+    if isinstance(recv, dict) and _is_auth_error(recv) and can_relogin:
+        if relogin():
+            before_balance = before_balance  # 余额已在上面读过，保持不变
+            _rst, recv, rerr = api_get("/home/userWallet-receive", token, timeout)
+    status, ok, rec_msg, rec_code = classify_receive(recv, rerr)
+
+    if args.debug and recv is not None:
+        append_log(log_path, f"[{stamp}] DEBUG receive={json.dumps(recv, ensure_ascii=False)}")
+
+    # ── 3) 再读钱包核对余额（失败时保留旧值）────────────────────────────
+    _, wallet2, _ = api_get("/home/userWallet-find", token, timeout)
+    after_balance = before_balance
+    if isinstance(wallet2, dict) and wallet2.get("code") == 0:
+        after_balance = (wallet2.get("data") or {}).get("balance")
+
+    gained = None
+    b1, b2 = _dec(before_balance), _dec(after_balance)
+    if b1 is not None and b2 is not None:
+        gained = b2 - b1
+
+    gained_txt = None
+    if gained is not None:
+        gained_txt = ("+" if gained > 0 else "") + _fmt(gained)
+
+    bal_txt = _fmt(after_balance)
+
+    # ── 4) 摘要 & 状态落盘 ──────────────────────────────────────────────
+    if status == "success":
+        state = f"✅ 签到成功 · {gained_txt or '+3'} 金币 · 余额 {bal_txt}"
+        stdout = f"✅ 品赞签到成功：{rec_msg or '领取成功'}，{gained_txt or '+3'} 金币，余额 {bal_txt}"
+    elif status == "already":
+        state = f"☑️ 本周已签到 · 余额 {bal_txt}"
+        stdout = f"☑️ 品赞本周已签到：{rec_msg or '已领取'}，余额 {bal_txt}"
+    elif status == "token_expired":
+        extra = f"（自动续期失败：{relogin_err}）" if relogin_err else ""
+        state = "❌ 凭证失效 · 请更新 token"
+        stdout = f"⚠️ 品赞签到失败：{rec_msg}{extra}"
+    else:
+        state = f"⚠️ 签到失败 · {rec_msg}"
+        stdout = f"⚠️ 品赞签到失败：{rec_msg}"
+
+    last = {
+        "state": state[:255],
+        "stamp": stamp,
+        "date": today,
+        "ok": ok,
+        "status": status,
+        "message": rec_msg,
+        "code": rec_code,
+        "balance": bal_txt,
+        "prev_balance": _fmt(before_balance),
+        "gained": gained_txt,
+    }
+    write_json_atomic(last_run_path, last)
+    append_log(log_path, f"[{stamp}] {status} code={rec_code} msg={rec_msg!r} "
+                         f"balance={_fmt(before_balance)}->{bal_txt} gained={gained_txt}")
+    print(stdout)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

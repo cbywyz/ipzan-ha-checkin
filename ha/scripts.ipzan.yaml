@@ -1,0 +1,74 @@
+# 从 Home Assistant scripts.yaml 中抽取的 3 个品赞脚本
+ipzan_checkin_now:
+  alias: 品赞签到 · 立即执行
+  description: 手动触发一次签到；结果写入持久化通知、飞书，并刷新状态卡
+  icon: mdi:gift-open-outline
+  mode: single
+  sequence:
+    - action: shell_command.ipzan_checkin_run
+      response_variable: ipz_result
+    - action: homeassistant.update_entity
+      target:
+        entity_id: sensor.pin_zan_qian_dao_zhuang_tai
+    - condition: template
+      value_template: "{{ '未配置' not in (ipz_result.stdout | default('')) }}"
+    - action: persistent_notification.create
+      data:
+        title: 品赞签到结果
+        message: "{{ ipz_result.stdout | default('无输出，请查看 /config/ipzan-checkin/logs/ipzan.log') }}"
+        notification_id: ipzan_checkin_last
+    - action: cn_im_hub.send_message
+      data:
+        channel: feishu/chat_id
+        target: REPLACE_WITH_FEISHU_CHAT_ID
+        message: |
+          {{ '⚠️ 品赞签到有异常' if ('⚠️' in (ipz_result.stdout | default('')) or '失败' in (ipz_result.stdout | default(''))) else '✅ 品赞签到完成' }} · {{ now().strftime('%m-%d %H:%M') }}
+          {{ (ipz_result.stdout | default('')) | trim | truncate(400, true, ' …') }}
+
+ipzan_checkin_probe:
+  alias: 品赞签到 · 刷新状态
+  description: 实时刷新余额、IP 提取记录与白名单并更新状态卡，不签到、不推送
+  icon: mdi:shield-refresh-outline
+  mode: single
+  sequence:
+    - action: shell_command.ipzan_refresh_run
+      response_variable: ipz_panel_result
+    - action: homeassistant.update_entity
+      target:
+        entity_id:
+          - sensor.pin_zan_qian_dao_zhuang_tai
+          - sensor.pin_zan_mian_ban_zhuang_tai
+          - sensor.pin_zan_bai_ming_dan_zhuang_tai
+ipzan_whitelist_sync_now:
+  alias: 品赞白名单 · 立即同步
+  description: 一键更新白名单：立即同步当前出口 IP、清理旧条目并刷新面板；变更或异常写通知并推送飞书
+  icon: mdi:shield-sync-outline
+  mode: single
+  sequence:
+    - action: shell_command.ipzan_whitelist_sync
+      response_variable: ipz_wl_result
+    - action: shell_command.ipzan_refresh_run
+      response_variable: ipz_panel_result
+    - action: homeassistant.update_entity
+      target:
+        entity_id:
+          - sensor.pin_zan_bai_ming_dan_zhuang_tai
+          - sensor.pin_zan_mian_ban_zhuang_tai
+          - sensor.pin_zan_qian_dao_zhuang_tai
+    - condition: template
+      value_template: "{{ '未配置' not in (ipz_wl_result.stdout | default('')) }}"
+    - condition: template
+      value_template: "{{ '已是最新' not in (ipz_wl_result.stdout | default('')) }}"
+    - action: persistent_notification.create
+      data:
+        title: 品赞白名单同步
+        message: "{{ ipz_wl_result.stdout | default('无输出，请查看 /config/ipzan-checkin/logs/ipzan.log') }}"
+        notification_id: ipzan_whitelist_last
+    - action: cn_im_hub.send_message
+      data:
+        channel: feishu/chat_id
+        target: REPLACE_WITH_FEISHU_CHAT_ID
+        message: |
+          {{ '⚠️ 品赞白名单同步异常' if ('⚠️' in (ipz_wl_result.stdout | default('')) or '❌' in (ipz_wl_result.stdout | default(''))) else '✅ 品赞白名单已自动更新' }} · {{ now().strftime('%m-%d %H:%M') }}
+          {{ (ipz_wl_result.stdout | default('')) | trim | truncate(400, true, ' …') }}
+

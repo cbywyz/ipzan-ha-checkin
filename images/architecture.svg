@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 700" width="1100" height="700" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#64748b"/>
+    </marker>
+    <marker id="arrb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#2563eb"/>
+    </marker>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eff6ff"/><stop offset="1" stop-color="#dbeafe"/>
+    </linearGradient>
+    <linearGradient id="g2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ecfdf5"/><stop offset="1" stop-color="#d1fae5"/>
+    </linearGradient>
+    <linearGradient id="g3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff7ed"/><stop offset="1" stop-color="#ffedd5"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1100" height="700" fill="#ffffff"/>
+  <text x="40" y="46" font-size="24" font-weight="700" fill="#0f172a">品赞签到 · Home Assistant 部署架构图</text>
+  <text x="40" y="72" font-size="13" fill="#64748b">每周金币签到 + 出口 IP 白名单自动同步 + 单页可视化面板（不含任何网络地址与设备信息）</text>
+
+  <!-- 顶部：展示层 -->
+  <rect x="40" y="100" width="490" height="118" rx="14" fill="url(#g1)" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="60" y="128" font-size="16" font-weight="700" fill="#1e40af">① 展示层 · Lovelace 单页面板</text>
+  <text x="60" y="154" font-size="13" fill="#1e3a8a">custom:ipzan-dashboard（Shadow DOM 自研卡片）</text>
+  <text x="60" y="176" font-size="13" fill="#1e3a8a">layout-card 整页网格 · 状态横幅 / 4 个操作按钮</text>
+  <text x="60" y="198" font-size="12" fill="#3b82f6">当前白名单表格 · IP 提取记录 · 最近更换记录</text>
+
+  <rect x="570" y="100" width="490" height="118" rx="14" fill="url(#g3)" stroke="#fdba74" stroke-width="1.5"/>
+  <text x="590" y="128" font-size="16" font-weight="700" fill="#9a3412">② 通知层 · 结果反馈</text>
+  <text x="590" y="154" font-size="13" fill="#7c2d12">HA 持久化通知（persistent_notification）</text>
+  <text x="590" y="176" font-size="13" fill="#7c2d12">消息网关 cn_im_hub → 飞书群消息</text>
+  <text x="590" y="198" font-size="12" fill="#ea580c">已签到静默；仅成功、变更、异常推送</text>
+
+  <!-- 中部：HA 集成层 -->
+  <rect x="40" y="258" width="1020" height="150" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="60" y="286" font-size="16" font-weight="700" fill="#0f172a">③ Home Assistant 集成层</text>
+
+  <rect x="60" y="302" width="228" height="88" rx="10" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="74" y="325" font-size="13" font-weight="700" fill="#0f172a">4 个 Command Sensor</text>
+  <text x="74" y="346" font-size="11.5" fill="#475569">签到状态 / 白名单状态</text>
+  <text x="74" y="364" font-size="11.5" fill="#475569">面板汇总 / 公网出口 IP</text>
+  <text x="74" y="382" font-size="11" fill="#64748b">读 data/*.json，5~60 秒轮询</text>
+
+  <rect x="304" y="302" width="228" height="88" rx="10" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="318" y="325" font-size="13" font-weight="700" fill="#0f172a">3 条自动化</text>
+  <text x="318" y="346" font-size="11.5" fill="#475569">每天 09:05 尝试签到</text>
+  <text x="318" y="364" font-size="11.5" fill="#475569">出口 IP 变化 + 每 10 分钟同步</text>
+  <text x="318" y="382" font-size="11" fill="#64748b">每 15 分钟静默刷新面板</text>
+
+  <rect x="548" y="302" width="228" height="88" rx="10" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="562" y="325" font-size="13" font-weight="700" fill="#0f172a">3 条 shell_command</text>
+  <text x="562" y="346" font-size="11.5" fill="#475569">ipzan_checkin_run</text>
+  <text x="562" y="364" font-size="11.5" fill="#475569">ipzan_whitelist_sync</text>
+  <text x="562" y="382" font-size="11.5" fill="#475569">ipzan_refresh_run</text>
+
+  <rect x="792" y="302" width="248" height="88" rx="10" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="806" y="325" font-size="13" font-weight="700" fill="#0f172a">3 个手动脚本</text>
+  <text x="806" y="346" font-size="11.5" fill="#475569">立即签到 / 刷新状态</text>
+  <text x="806" y="364" font-size="11.5" fill="#475569">一键更新白名单</text>
+  <text x="806" y="382" font-size="11" fill="#64748b">由面板按钮 script.turn_on 触发</text>
+
+  <!-- 核心脚本层 -->
+  <rect x="40" y="448" width="490" height="132" rx="14" fill="url(#g2)" stroke="#6ee7b7" stroke-width="1.5"/>
+  <text x="60" y="476" font-size="16" font-weight="700" fill="#065f46">④ 核心脚本 · ipzan_checkin.py</text>
+  <text x="60" y="502" font-size="13" fill="#064e3b">仅 Python 标准库 · 4 种运行模式</text>
+  <text x="60" y="524" font-size="12" fill="#047857">默认签到 / --sync-whitelist / --refresh / --check / --prune-others</text>
+  <text x="60" y="546" font-size="12" fill="#047857">JWT 7 天到期自动用凭据换新 token；白名单 10 个名额自动维护</text>
+  <text x="60" y="566" font-size="11" fill="#059669">config.json（私有凭据，已排除在公开仓库外）</text>
+
+  <rect x="570" y="448" width="490" height="132" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="590" y="476" font-size="16" font-weight="700" fill="#0f172a">⑤ 本地状态与日志</text>
+  <text x="590" y="502" font-size="12.5" fill="#334155">data/last_run.json · data/whitelist.json</text>
+  <text x="590" y="522" font-size="12.5" fill="#334155">data/whitelist_history.json · data/checkin_stats.json</text>
+  <text x="590" y="542" font-size="12.5" fill="#334155">data/panel.json（余额 / 提取记录 / 白名单 / 更换历史）</text>
+  <text x="590" y="562" font-size="12" fill="#64748b">logs/ipzan.log · logs/nz_job_history.log（历史轮次归档）</text>
+
+  <!-- 底部：外部服务 -->
+  <rect x="40" y="620" width="1020" height="58" rx="14" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="60" y="645" font-size="15" font-weight="700" fill="#1e40af">⑥ 外部服务 · service.ipzan.com（Bearer Token 鉴权）</text>
+  <text x="60" y="666" font-size="12" fill="#1e3a8a">userWallet-find / userWallet-receive · public-get-client-ip · userProduct-list · whiteList-get / add-home · users-login · extractLog-log</text>
+
+  <!-- 箭头 -->
+  <path d="M285 218 L285 258" stroke="#64748b" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+  <path d="M815 218 L815 258" stroke="#64748b" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
+  <path d="M285 408 L285 448" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#arrb)"/>
+  <path d="M530 514 L570 514" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#arrb)"/>
+  <path d="M815 580 L815 620" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#arrb)"/>
+  <path d="M285 580 L285 620" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#arrb)"/>
+</svg>

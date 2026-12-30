@@ -1,0 +1,6 @@
+# 真实凭据一律不入库
+ipzan-checkin/config.json
+ipzan-checkin/*.token
+ipzan-checkin/qmkey_*.txt
+*.key
+*.pem

@@ -1,0 +1,100 @@
+# 从 Home Assistant automations.yaml 中抽取的 3 条品赞自动化
+- id: ipzan_weekly_checkin
+  alias: 品赞每周金币签到
+  description: 每天 09:05 尝试一次；已领过静默，成功或异常推送
+  mode: single
+  trigger:
+  - platform: time
+    at: 09:05:00
+  action:
+  - service: shell_command.ipzan_checkin_run
+    response_variable: ipz_result
+  - condition: template
+    value_template: '{{ ''未配置'' not in (ipz_result.stdout | default('''')) }}'
+  - condition: template
+    value_template: '{{ ''已签到'' not in (ipz_result.stdout | default('''')) }}'
+  - service: persistent_notification.create
+    data:
+      title: 品赞签到结果
+      message: '{{ ipz_result.stdout | default(''无输出，请查看 /config/ipzan-checkin/logs/'')
+        }}'
+      notification_id: ipzan_checkin_last
+  - service: cn_im_hub.send_message
+    data:
+      channel: feishu/chat_id
+      target: REPLACE_WITH_FEISHU_CHAT_ID
+      message: '{{ ''⚠️ 品赞签到有异常'' if (''⚠️'' in (ipz_result.stdout | default(''''))
+        or ''❌'' in (ipz_result.stdout | default(''''))) else ''✅ 品赞签到完成'' }} · {{
+        now().strftime(''%m-%d %H:%M'') }}
+
+        {{ (ipz_result.stdout | default('''')) | trim | truncate(400, true, '' …'')
+        }}
+
+        '
+- id: ipzan_whitelist_sync
+  alias: 品赞白名单自动同步
+  description: 公网出口 IP 变化立即自动加入品赞白名单并清理旧条目（另有每 10 分钟定时兜底）
+  mode: single
+  trigger:
+  - platform: state
+    entity_id: sensor.wan_public_ip
+    not_to:
+    - unknown
+    - unavailable
+  - platform: time_pattern
+    minutes: /10
+  - platform: homeassistant
+    event: start
+  action:
+  - service: shell_command.ipzan_whitelist_sync
+    response_variable: ipz_wl_result
+  - condition: template
+    value_template: '{{ ''未配置'' not in (ipz_wl_result.stdout | default('''')) }}'
+  - condition: template
+    value_template: '{{ ''已是最新'' not in (ipz_wl_result.stdout | default('''')) }}'
+  - service: persistent_notification.create
+    data:
+      title: 品赞白名单同步
+      message: '{{ ipz_wl_result.stdout | default(''无输出，请查看 /config/ipzan-checkin/logs/ipzan.log'')
+        }}'
+      notification_id: ipzan_whitelist_last
+  - condition: state
+    entity_id: input_boolean.fei_shu_tong_zhi_zong_kai_guan
+    state: 'on'
+  - condition: state
+    entity_id: input_boolean.feishu_cat_other
+    state: 'on'
+  - condition: or
+    conditions:
+    - condition: state
+      entity_id: input_boolean.feishu_quiet_hours
+      state: 'off'
+    - condition: template
+      value_template: '{% set qs = states(''input_datetime.feishu_quiet_start'')[:5]
+        %} {% set qe = states(''input_datetime.feishu_quiet_end'')[:5] %} {% set cur
+        = now().strftime(''%H:%M'') %} {{ (cur >= qs and cur < qe) if qs <= qe else
+        (cur >= qs or cur < qe) }}'
+  - service: cn_im_hub.send_message
+    data:
+      channel: feishu/chat_id
+      target: REPLACE_WITH_FEISHU_CHAT_ID
+      message: '{{ ''⚠️ 品赞白名单同步异常'' if (''⚠️'' in (ipz_wl_result.stdout | default(''''))
+        or ''❌'' in (ipz_wl_result.stdout | default(''''))) else ''✅ 品赞白名单已自动更新''
+        }} · {{ now().strftime(''%m-%d %H:%M'') }}
+
+        {{ (ipz_wl_result.stdout | default('''')) | trim | truncate(400, true, ''
+        …'') }}
+
+        '
+- id: ipzan_panel_refresh
+  alias: 品赞面板定时刷新
+  description: 每 15 分钟静默刷新品赞余额、IP 提取记录、白名单与更换记录（不推送）
+  trigger:
+  - platform: time_pattern
+    minutes: /15
+  - platform: homeassistant
+    event: start
+  condition: []
+  action:
+  - service: shell_command.ipzan_refresh_run
+  mode: single

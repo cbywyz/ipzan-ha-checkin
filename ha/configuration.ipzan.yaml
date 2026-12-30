@@ -1,0 +1,110 @@
+# 从 Home Assistant configuration.yaml 中抽取的品赞相关段落
+# 合并方式：把以下 sensor 段落并入 configuration.yaml 的 sensor: 顶层键；
+#          把 shell_command 段落并入 shell_command: 顶层键（勿重复追加）。
+
+# ── 品赞(ipzan)每周金币签到「上次运行结果」（2026-12-21 加，勿重复）──
+# 脚本: /config/ipzan-checkin/ipzan_checkin.py  日志: /config/ipzan-checkin/logs/ipzan.log
+- sensor:
+    name: 品赞签到状态
+    unique_id: ipzan_checkin_status
+    icon: mdi:gift-open-outline
+    command: >-
+      cat /config/ipzan-checkin/data/last_run.json 2>/dev/null
+      || echo '{"state":"尚未运行"}'
+    value_template: "{{ (value | from_json)['state'] }}"
+    json_attributes:
+      - stamp
+      - date
+      - ok
+      - status
+      - message
+      - code
+      - balance
+      - prev_balance
+      - gained
+      - total_gained
+      - checkin_count
+    scan_interval: 300
+    command_timeout: 20
+
+# ── 品赞(ipzan)白名单同步「上次运行结果」（2026-12-25 加，勿重复）──
+- sensor:
+    name: 品赞白名单状态
+    unique_id: ipzan_whitelist_status
+    icon: mdi:shield-check-outline
+    command: >-
+      cat /config/ipzan-checkin/data/whitelist.json 2>/dev/null
+      || echo '{"state":"尚未运行"}'
+    value_template: "{{ (value | from_json)['state'] }}"
+    json_attributes:
+      - stamp
+      - date
+      - ok
+      - status
+      - message
+      - ip
+      - changed
+      - products
+      - whitelist
+      - whitelist_total
+      - removed
+    scan_interval: 300
+    command_timeout: 20
+
+# ── 品赞(ipzan)面板汇总：余额/提取记录/白名单/更换记录（2026-12-25 加，勿重复）──
+- sensor:
+    name: 品赞面板状态
+    unique_id: ipzan_panel_status
+    icon: mdi:view-dashboard-outline
+    command: >-
+      cat /config/ipzan-checkin/data/panel.json 2>/dev/null
+      || echo '{"state":"尚未刷新"}'
+    value_template: "{{ (value | from_json)['state'] }}"
+    json_attributes:
+      - stamp
+      - date
+      - ok
+      - message
+      - balance
+      - checkin_state
+      - checkin_status
+      - token_exp
+      - extract_total
+      - extracts
+      - whitelists
+      - whitelist_total
+      - whitelist_history
+      - warnings
+    scan_interval: 300
+    command_timeout: 20
+
+# ── 公网出口 IP（2026-12-25 加）：容器直连出口 IPv4，变化时触发品赞白名单同步 ──
+- sensor:
+    name: 公网出口IP
+    unique_id: home_wan_public_ip
+    icon: mdi:wan
+    command: >-
+      /usr/bin/curl -4 -fsS --max-time 6 https://ip.3322.net
+      || /usr/bin/curl -4 -fsS --max-time 6 https://ddns.oray.com/checkip | sed 's/.*: //'
+      || echo unknown
+    value_template: "{{ value | trim }}"
+    scan_interval: 60
+    command_timeout: 15
+
+
+shell_command:
+  # 品赞每周金币签到（2026-12-21 加）：--quiet 只为自动化 response_variable 输出一行摘要
+  ipzan_checkin_run: >-
+    /usr/local/bin/python3 /config/ipzan-checkin/ipzan_checkin.py
+    --config /config/ipzan-checkin/config.json --quiet
+
+  # 品赞白名单自动同步（2026-12-25 加）：出口 IP 不在白名单时自动添加
+  ipzan_whitelist_sync: >-
+    /usr/local/bin/python3 /config/ipzan-checkin/ipzan_checkin.py
+    --config /config/ipzan-checkin/config.json --sync-whitelist --quiet
+
+  # 品赞面板实时刷新（2026-12-25 加）：余额 + IP 提取记录 + 白名单 + 更换记录
+  ipzan_refresh_run: >-
+    /usr/local/bin/python3 /config/ipzan-checkin/ipzan_checkin.py
+    --config /config/ipzan-checkin/config.json --refresh --quiet
+

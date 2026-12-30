@@ -1,0 +1,26 @@
+[
+  {
+    "title": "品赞签到",
+    "path": "ipzan",
+    "icon": "mdi:gift-open-outline",
+    "type": "custom:grid-layout",
+    "layout": {
+      "margin": "0px",
+      "padding": "0px",
+      "grid-gap": "0px",
+      "grid-template-columns": "1fr",
+      "grid-template-rows": "auto",
+      "grid-template-areas": "\"main\""
+    },
+    "cards": [
+      {
+        "type": "custom:ipzan-dashboard",
+        "view_layout": {
+          "grid-area": "main"
+        },
+        "bleed": true
+      }
+    ],
+    "subview": true
+  }
+]
